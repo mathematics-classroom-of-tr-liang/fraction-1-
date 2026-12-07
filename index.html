@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>認識 1 以內的分數</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
+            background-color: #f8fafc;
+        }
+        .fraction-line {
+            height: 4px;
+            background-color: #334155;
+            width: 100%;
+            margin: 2px 0;
+        }
+        .fraction-line-sm {
+            height: 2px;
+            background-color: white;
+            width: 100%;
+            margin: 1px 0;
+        }
+        .tap-target {
+            min-width: 44px;
+            min-height: 44px;
+        }
+        .piece-transition {
+            transition: fill 0.2s ease, stroke 0.2s ease;
+        }
+        #drawing-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 50;
+        }
+        .drawing-active {
+            cursor: crosshair;
+            touch-action: none;
+        }
+        .shape-toggle-active {
+            background-color: #4f46e5 !important;
+            color: white !important;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.1);
+        }
+    </style>
+</head>
+<body class="flex flex-col h-screen overflow-hidden text-slate-800">
+
+    <!-- 頂部導覽列 -->
+    <header class="bg-white border-b p-4 flex justify-between items-center shadow-sm z-50">
+        <div class="flex items-center gap-6">
+            <div class="flex bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-inner">
+                <button id="toggle-circle" onclick="setVisualShape('circle')" class="shape-toggle-active px-4 py-2 rounded-lg font-bold transition-all flex items-center gap-2">
+                    🔵 圓形
+                </button>
+                <button id="toggle-rect" onclick="setVisualShape('rect')" class="px-4 py-2 text-slate-500 rounded-lg font-bold transition-all flex items-center gap-2">
+                    █ 矩形
+                </button>
+            </div>
+
+            <div class="bg-indigo-600 text-white px-6 py-2 rounded-xl flex items-center gap-4 shadow-md">
+                <span class="font-bold text-lg">今天挑戰：</span>
+                <div id="target-fraction-display" class="flex flex-col items-center justify-center min-w-[40px]">
+                    <!-- 分數動態插入 -->
+                </div>
+            </div>
+            <div id="feedback" class="text-xl font-bold"></div>
+        </div>
+        <div class="flex gap-2">
+            <button onclick="generateTask()" class="tap-target px-4 py-2 bg-amber-500 text-white hover:bg-amber-600 rounded-lg font-bold shadow-md">
+                🎲 換個題目
+            </button>
+            <button onclick="reset()" class="tap-target px-4 py-2 bg-rose-100 text-rose-600 hover:bg-rose-200 rounded-lg font-bold">
+                🔄 全部重來
+            </button>
+        </div>
+    </header>
+
+    <main class="flex-1 flex overflow-hidden relative">
+        <canvas id="drawing-canvas"></canvas>
+
+        <!-- 左側：操作區域 (修正：移除滾輪，確保內容撐滿且不溢出) -->
+        <section id="op-area" class="flex-[3] p-6 flex flex-col items-center justify-center relative bg-white overflow-hidden">
+            <div id="canvas-container" class="flex flex-wrap gap-12 justify-center items-center p-4 bg-slate-50 rounded-3xl border-2 border-dashed border-slate-200 h-full w-full max-w-6xl relative">
+                <!-- 單位物件會生成在這裡 -->
+            </div>
+            
+            <div class="mt-6 flex gap-4 z-10 shrink-0">
+                <div id="interaction-hint" class="text-slate-500 font-bold bg-white px-6 py-3 rounded-full shadow-sm border border-slate-200">
+                    第一步：請用手指圈出正中間的圖形！
+                </div>
+            </div>
+        </section>
+
+        <!-- 右側：控制區域 -->
+        <section class="flex-1 border-l bg-slate-50 p-6 flex flex-col gap-6 shadow-inner overflow-y-auto z-40">
+            
+            <!-- 步驟一：圈選狀態 -->
+            <div class="bg-white p-5 rounded-2xl shadow-sm border-2 border-amber-200">
+                <h3 class="font-bold text-amber-700 mb-3 flex items-center gap-2">
+                    <span class="bg-amber-500 text-white w-6 h-6 rounded-full flex justify-center items-center text-sm">1</span>
+                    圈出整體 (1個)：
+                </h3>
+                <div id="unit-status" class="py-3 text-center rounded-xl bg-slate-100 font-bold text-slate-400">
+                    尚未圈選圖形
+                </div>
+            </div>
+
+            <!-- 步驟二：平分按鈕 -->
+            <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+                <h3 class="font-bold text-slate-500 mb-3 flex items-center gap-2">
+                    <span class="bg-blue-500 text-white w-6 h-6 rounded-full flex justify-center items-center text-sm">2</span>
+                    平分成幾份 (分母)：
+                </h3>
+                <div class="grid grid-cols-4 gap-2" id="split-buttons"></div>
+                <p class="text-sm text-slate-400 mt-3 text-center">要把這 1 個平分成 <span id="current-split-label" class="text-blue-600 font-bold text-lg">?</span> 份</p>
+            </div>
+
+            <!-- 步驟三：選取份數 -->
+            <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+                <h3 class="font-bold text-slate-500 mb-3 flex items-center gap-2">
+                    <span class="bg-rose-500 text-white w-6 h-6 rounded-full flex justify-center items-center text-sm">3</span>
+                    拿出幾份 (分子)：
+                </h3>
+                <div class="text-center py-2 bg-rose-50 rounded-xl">
+                    <span class="text-5xl font-black text-rose-500" id="selected-count">0</span>
+                    <span class="text-2xl font-bold text-rose-400 ml-1">份</span>
+                </div>
+            </div>
+
+            <!-- 步驟四：對應分數符號 -->
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col items-center justify-center">
+                <div class="flex flex-col items-center justify-center bg-indigo-50 p-6 rounded-3xl w-full">
+                    <div id="numerator-box" class="text-6xl font-black text-rose-500 min-w-[80px] text-center">0</div>
+                    <div class="fraction-line"></div>
+                    <div id="denominator-box" class="text-6xl font-black text-blue-600 min-w-[80px] text-center">?</div>
+                </div>
+                <p class="mt-4 text-slate-500 font-bold text-sm">你的分數</p>
+            </div>
+            
+            <button onclick="checkAnswer()" class="w-full py-5 bg-emerald-500 text-white rounded-2xl font-bold text-2xl shadow-lg hover:bg-emerald-600 transition-all transform active:scale-95 mb-4 shrink-0">
+                檢查結果 ✅
+            </button>
+        </section>
+    </main>
+
+    <script>
+        let splitParts = null; 
+        let selectedPieces = new Set(); 
+        let circledUnit = false; 
+        let targetFraction = { n: 0, d: 0 };
+        let isCircleDrawingMode = true;
+        let currentVisualShape = 'circle';
+
+        const drawCanvas = document.getElementById('drawing-canvas');
+        const ctx = drawCanvas.getContext('2d');
+        let isDrawing = false;
+        let currentPath = [];
+
+        const container = document.getElementById('canvas-container');
+        const numeratorBox = document.getElementById('numerator-box');
+        const denominatorBox = document.getElementById('denominator-box');
+        const selectedCountDisplay = document.getElementById('selected-count');
+        const feedback = document.getElementById('feedback');
+        const targetFractionDisplay = document.getElementById('target-fraction-display');
+        const unitStatus = document.getElementById('unit-status');
+        const hint = document.getElementById('interaction-hint');
+
+        function init() {
+            window.addEventListener('resize', resizeCanvas);
+            resizeCanvas();
+            setupDrawingListeners();
+            createSplitButtons();
+            generateTask();
+            render();
+        }
+
+        function resizeCanvas() {
+            drawCanvas.width = window.innerWidth;
+            drawCanvas.height = window.innerHeight;
+        }
+
+        function setVisualShape(shape) {
+            currentVisualShape = shape;
+            document.getElementById('toggle-circle').className = (shape === 'circle') ? 'shape-toggle-active px-4 py-2 rounded-lg font-bold transition-all flex items-center gap-2' : 'px-4 py-2 text-slate-500 rounded-lg font-bold transition-all flex items-center gap-2';
+            document.getElementById('toggle-rect').className = (shape === 'rect') ? 'shape-toggle-active px-4 py-2 rounded-lg font-bold transition-all flex items-center gap-2' : 'px-4 py-2 text-slate-500 rounded-lg font-bold transition-all flex items-center gap-2';
+            render();
+        }
+
+        function setupDrawingListeners() {
+            const opArea = document.getElementById('op-area');
+            const startDraw = (e) => {
+                if (!isCircleDrawingMode) return;
+                isDrawing = true;
+                const rect = drawCanvas.getBoundingClientRect();
+                const x = (e.clientX || (e.touches && e.touches[0].clientX)) - rect.left;
+                const y = (e.clientY || (e.touches && e.touches[0].clientY)) - rect.top;
+                currentPath = [{x, y}];
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+            };
+            const doDraw = (e) => {
+                if (!isDrawing) return;
+                const rect = drawCanvas.getBoundingClientRect();
+                const x = (e.clientX || (e.touches && e.touches[0].clientX)) - rect.left;
+                const y = (e.clientY || (e.touches && e.touches[0].clientY)) - rect.top;
+                currentPath.push({x, y});
+                ctx.strokeStyle = '#fbbf24';
+                ctx.lineWidth = 6;
+                ctx.lineJoin = 'round';
+                ctx.lineTo(x, y);
+                ctx.stroke();
+            };
+            const endDraw = () => {
+                if (!isDrawing) return;
+                isDrawing = false;
+                ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+                processCircle(currentPath);
+                currentPath = [];
+            };
+            opArea.addEventListener('mousedown', startDraw);
+            opArea.addEventListener('mousemove', doDraw);
+            window.addEventListener('mouseup', endDraw);
+            opArea.addEventListener('touchstart', startDraw);
+            opArea.addEventListener('touchmove', doDraw);
+            window.addEventListener('touchend', endDraw);
+        }
+
+        function processCircle(path) {
+            if (path.length < 10) return;
+            const unitEl = document.querySelector('.unit-container');
+            if (!unitEl) return;
+            const rect = unitEl.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+
+            let minX = Math.min(...path.map(p => p.x)), maxX = Math.max(...path.map(p => p.x));
+            let minY = Math.min(...path.map(p => p.y)), maxY = Math.max(...path.map(p => p.y));
+
+            if (centerX > minX && centerX < maxX && centerY > minY && centerY < maxY) {
+                circledUnit = true;
+                isCircleDrawingMode = false;
+                unitStatus.innerText = "✅ 已圈選這 1 個整體";
+                unitStatus.className = "py-3 text-center rounded-xl bg-amber-100 font-bold text-amber-600 border border-amber-300";
+                hint.innerText = "第二步：請在右邊選單選擇平分成幾份！";
+                feedback.innerText = "做得好！現在來平分它吧。";
+                feedback.className = "text-xl font-bold text-amber-500";
+                render();
+            }
+        }
+
+        function createSplitButtons() {
+            const btnContainer = document.getElementById('split-buttons');
+            btnContainer.innerHTML = '';
+            for (let i = 2; i <= 10; i++) {
+                const btn = document.createElement('button');
+                btn.className = `tap-target p-2 rounded-lg font-bold border-2 transition-all bg-white text-slate-600 border-slate-200`;
+                btn.innerText = i;
+                btn.onclick = () => updateSplit(i);
+                btn.id = `split-btn-${i}`;
+                btnContainer.appendChild(btn);
+            }
+        }
+
+        function generateTask() {
+            const d = Math.floor(Math.random() * 7) + 2; 
+            const n = Math.floor(Math.random() * d) + 1; 
+            targetFraction = { n, d };
+            
+            targetFractionDisplay.innerHTML = `
+                <span class="text-2xl font-black leading-none">${n}</span>
+                <div class="fraction-line-sm"></div>
+                <span class="text-2xl font-black leading-none">${d}</span>
+            `;
+            
+            reset();
+            feedback.innerText = "題目準備好了，請先圈起圖形！";
+            feedback.className = "text-xl font-bold text-indigo-500";
+        }
+
+        function reset() {
+            splitParts = null;
+            circledUnit = false;
+            isCircleDrawingMode = true;
+            selectedPieces.clear();
+            unitStatus.innerText = "尚未圈選圖形";
+            unitStatus.className = "py-3 text-center rounded-xl bg-slate-100 font-bold text-slate-400";
+            hint.innerText = "第一步：請用手指圈出正中間的圖形！";
+            updateSplitButtonsUI();
+            render();
+        }
+
+        function updateSplit(val) {
+            if (!circledUnit) {
+                feedback.innerText = "⚠️ 請先圈出你要平分的圖形！";
+                feedback.className = "text-lg font-bold text-amber-500";
+                return;
+            }
+            splitParts = val;
+            selectedPieces.clear();
+            updateSplitButtonsUI();
+            hint.innerText = "第三步：點擊圖形內部來塗顏色喔！";
+            render();
+        }
+
+        function updateSplitButtonsUI() {
+            for (let i = 2; i <= 10; i++) {
+                const btn = document.getElementById(`split-btn-${i}`);
+                if (!btn) continue;
+                if (i === splitParts) {
+                    btn.className = 'tap-target p-2 rounded-lg font-bold border-2 bg-blue-500 text-white border-blue-600 shadow-inner';
+                } else {
+                    btn.className = 'tap-target p-2 rounded-lg font-bold border-2 bg-white text-slate-600 border-slate-200';
+                }
+            }
+            document.getElementById('current-split-label').innerText = splitParts || '?';
+        }
+
+        function togglePiece(pIdx) {
+            if (splitParts === null) return; 
+            const key = `0-${pIdx}`;
+            if (selectedPieces.has(key)) {
+                selectedPieces.delete(key);
+            } else {
+                selectedPieces.add(key);
+            }
+            render();
+        }
+
+        function render() {
+            denominatorBox.innerText = splitParts || '?';
+            numeratorBox.innerText = selectedPieces.size;
+            selectedCountDisplay.innerText = selectedPieces.size;
+
+            container.innerHTML = '';
+            const unitWrapper = document.createElement('div');
+            // 修正：確保 wrapper 也能正確縮放
+            unitWrapper.className = `unit-container relative flex flex-col items-center justify-center p-4 ${circledUnit ? '' : 'opacity-60'}`;
+            
+            const size = 320;
+            const center = size / 2;
+            const svgNS = "http://www.w3.org/2000/svg";
+            const svg = document.createElementNS(svgNS, "svg");
+            svg.setAttribute("width", size);
+            svg.setAttribute("height", size);
+            svg.style.maxWidth = "100%";
+            svg.style.maxHeight = "100%";
+            
+            if (currentVisualShape === 'circle') {
+                const radius = 120;
+                const circle = document.createElementNS(svgNS, "circle");
+                circle.setAttribute("cx", center);
+                circle.setAttribute("cy", center);
+                circle.setAttribute("r", radius);
+                circle.setAttribute("fill", "white");
+                circle.setAttribute("stroke", circledUnit ? "#fbbf24" : "#94a3b8");
+                circle.setAttribute("stroke-width", circledUnit ? "8" : "2");
+                svg.appendChild(circle);
+
+                if (splitParts !== null) {
+                    for (let j = 0; j < splitParts; j++) {
+                        const path = document.createElementNS(svgNS, "path");
+                        const startAngle = (j * 360) / splitParts;
+                        const endAngle = ((j + 1) * 360) / splitParts;
+                        const d = describeArc(center, center, radius, startAngle, endAngle);
+                        path.setAttribute("d", d);
+                        const isSelected = selectedPieces.has(`0-${j}`);
+                        path.setAttribute("fill", isSelected ? "#fb7185" : "transparent");
+                        path.setAttribute("stroke", "#94a3b8");
+                        path.setAttribute("stroke-width", "2");
+                        path.setAttribute("class", "piece-transition cursor-pointer");
+                        path.onclick = () => togglePiece(j);
+                        svg.appendChild(path);
+                    }
+                }
+            } else {
+                const rectW = 280, rectH = 180;
+                const rectX = (size - rectW) / 2, rectY = (size - rectH) / 2;
+                const baseRect = document.createElementNS(svgNS, "rect");
+                baseRect.setAttribute("x", rectX); baseRect.setAttribute("y", rectY);
+                baseRect.setAttribute("width", rectW); baseRect.setAttribute("height", rectH);
+                baseRect.setAttribute("fill", "white");
+                baseRect.setAttribute("stroke", circledUnit ? "#fbbf24" : "#94a3b8");
+                baseRect.setAttribute("stroke-width", circledUnit ? "8" : "2");
+                svg.appendChild(baseRect);
+
+                if (splitParts !== null) {
+                    const partW = rectW / splitParts;
+                    for (let j = 0; j < splitParts; j++) {
+                        const partRect = document.createElementNS(svgNS, "rect");
+                        partRect.setAttribute("x", rectX + (j * partW));
+                        partRect.setAttribute("y", rectY);
+                        partRect.setAttribute("width", partW);
+                        partRect.setAttribute("height", rectH);
+                        const isSelected = selectedPieces.has(`0-${j}`);
+                        partRect.setAttribute("fill", isSelected ? "#fb7185" : "transparent");
+                        partRect.setAttribute("stroke", "#94a3b8");
+                        partRect.setAttribute("stroke-width", "2");
+                        partRect.setAttribute("class", "piece-transition cursor-pointer");
+                        partRect.onclick = () => togglePiece(j);
+                        svg.appendChild(partRect);
+                    }
+                }
+            }
+            
+            unitWrapper.appendChild(svg);
+            const label = document.createElement('span');
+            label.className = `mt-4 font-bold shrink-0 ${circledUnit ? 'text-amber-600' : 'text-slate-400'}`;
+            label.innerText = circledUnit ? "這是 1 個完整圖形" : "待圈選整體";
+            unitWrapper.appendChild(label);
+            container.appendChild(unitWrapper);
+        }
+
+        function describeArc(x, y, radius, startAngle, endAngle) {
+            const start = polarToCartesian(x, y, radius, endAngle);
+            const end = polarToCartesian(x, y, radius, startAngle);
+            const largeArcFlag = endAngle - startAngle <= 180 ? "0" : "1";
+            return ["M", x, y, "L", start.x, start.y, "A", radius, radius, 0, largeArcFlag, 0, end.x, end.y, "Z"].join(" ");
+        }
+
+        function polarToCartesian(centerX, centerY, radius, angleInDegrees) {
+            const angleInRadians = (angleInDegrees - 90) * Math.PI / 180.0;
+            return {
+                x: centerX + (radius * Math.cos(angleInRadians)),
+                y: centerY + (radius * Math.sin(angleInRadians))
+            };
+        }
+
+        function checkAnswer() {
+            if (!circledUnit) {
+                feedback.innerText = "❌ 記得先圈起中間的圖形喔！";
+                feedback.className = "text-lg font-bold text-rose-500";
+                return;
+            }
+            if (splitParts === null) {
+                feedback.innerText = "❌ 你還沒有選擇平分成幾份。";
+                feedback.className = "text-lg font-bold text-rose-500";
+                return;
+            }
+            const currentN = selectedPieces.size;
+            const currentD = splitParts;
+            if (currentN === targetFraction.n && currentD === targetFraction.d) {
+                feedback.innerText = "🌈 太棒了！你正確表示了分數！";
+                feedback.className = "text-xl font-bold text-emerald-600 animate-bounce";
+            } else {
+                let msg = "再試試看喔：";
+                if (currentD !== targetFraction.d) msg += `平分份數應該是 ${targetFraction.d} 份。`;
+                else msg += `你需要塗色 ${targetFraction.n} 份。`;
+                feedback.innerText = msg;
+                feedback.className = "text-lg font-bold text-rose-500";
+            }
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
